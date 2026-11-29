@@ -186,6 +186,7 @@
   <button id="syncBtn" title="同步">🔄 同步：未设定</button>
   <button id="menuBtn">☰</button>
   <span class="more" id="more">
+  <button id="day">📅 每日总结</button>
   <button id="rep">📊 月报</button>
   <button id="lockBtn">🔒 锁上</button>
   <button id="rec">📋 配方表</button>
@@ -251,6 +252,15 @@
   <div class="line"><input type="text" id="syCode" class="grow" autocomplete="off"></div>
   <div class="err" id="syMsg"></div>
   <div class="acts"><button class="go" id="sySave">✔ 保存并测试</button><button id="syNow">立即同步</button><button class="del" id="syOff">停止同步</button><button id="syClose">关闭</button></div>
+</div></div>
+
+<!-- 每日总结 -->
+<div class="ov" id="ovDay"><div class="dlg">
+  <h2>📅 每日总结 · 哪里打药、谁打药</h2>
+  <div class="line"><button class="step" id="dyPrev">◀</button><input type="date" id="dyDate"><button class="step" id="dyNext">▶</button><button class="btn2" id="dyToday">今天</button></div>
+  <div id="dyBody"></div>
+  <div class="err" id="dyMsg"></div>
+  <div class="acts"><button class="go" id="dyCopy">📋 复制文字（贴去 WhatsApp）</button><button id="dyClose">关闭</button></div>
 </div></div>
 
 <!-- 月报 -->
@@ -945,6 +955,75 @@
     if (!w) $('skErr').textContent = '浏览器挡住了新分页，已改用这一页直接打印。';
   });
 
+  // ================= daily summary: where was sprayed, and by whom =================
+  function daySummary(dateIso) {
+    var byEmp = {}, order = [], waiting = [], moved = [], water = 0, sets = 0;
+    DUE = dueMap();
+    data.rows.forEach(function (row) {
+      var k = dateIso + '|' + row.id, list = entriesOf(k);
+      list.forEach(function (e) {
+        if (!e.recipe) { if (e.note && e.note.indexOf('延到') >= 0) moved.push({ plot: row.plot, note: e.note }); return; }
+        var key = coreName(e.emp), g = byEmp[key];
+        if (!g) { g = byEmp[key] = { name: e.emp, plots: [], water: 0 }; order.push(key); }
+        var p = g.plots.filter(function (x) { return x.plot === row.plot; })[0];
+        if (!p) { p = { plot: row.plot, sets: [], water: 0 }; g.plots.push(p); }
+        p.sets.push(e.recipe.name + (e.changed ? '*' : '')); p.water += e.water; g.water += e.water; water += e.water; sets++;
+      });
+      if (DUE[k] && !list.some(function (e) { return e.recipe; })) waiting.push({ plot: row.plot, name: row.name.trim(), last: DUE[k] });
+    });
+    return { groups: order.map(function (k) { return byEmp[k]; }), waiting: waiting, moved: moved, water: water, sets: sets };
+  }
+  function dayText(dateIso, S) {
+    var p = dateIso.split('-'), L = ['📅 ' + (+p[2]) + '/' + (+p[1]) + '/' + p[0] + ' 打药'];
+    if (!S.groups.length) L.push('（没有记录）');
+    S.groups.forEach(function (g) {
+      L.push(''); L.push('👷 ' + g.name + '（' + nf(g.water) + ' L）');
+      g.plots.forEach(function (x) { L.push('• ' + x.plot + '：' + x.sets.join(' / ') + ' · ' + nf(x.water) + ' L'); });
+    });
+    if (S.moved.length) { L.push(''); L.push('➡ 延期'); S.moved.forEach(function (m) { L.push('• ' + m.plot + '：' + m.note); }); }
+    if (S.waiting.length) { L.push(''); L.push('⚠ 该打还没打'); S.waiting.forEach(function (w) { L.push('• ' + w.plot + '（' + w.name + '，上次 ' + w.last + '）'); }); }
+    L.push(''); L.push('共 ' + S.sets + ' 个组合 · ' + nf(S.water) + ' L');
+    return L.join('\n');
+  }
+  function drawDay() {
+    var d = $('dyDate').value, box = $('dyBody'); box.innerHTML = ''; $('dyMsg').textContent = ''; if (!d) return;
+    var S = daySummary(d);
+    box.appendChild(el('p', '', '这一天 ' + S.groups.length + ' 个工人 · ' + S.sets + ' 个药水组合 · 用水 ' + nf(S.water) + ' L'));
+    var t = el('table', 'rp'), h = el('tr');
+    ['工人', '地块', '药水组合', '水量'].forEach(function (x) { h.appendChild(el('th', '', x)); }); t.appendChild(h);
+    S.groups.forEach(function (g) {
+      g.plots.forEach(function (x, i) {
+        var tr = el('tr');
+        if (!i) { var n = el('td', '', g.name); n.rowSpan = g.plots.length; n.style.fontWeight = 'bold'; n.style.verticalAlign = 'top'; n.appendChild(el('div', 'hint', nf(g.water) + ' L')); tr.appendChild(n); }
+        tr.appendChild(el('td', '', x.plot)); tr.appendChild(el('td', '', x.sets.join(' / '))); tr.appendChild(el('td', 'n', nf(x.water) + ' L'));
+        t.appendChild(tr);
+      });
+    });
+    if (S.groups.length) box.appendChild(t); else box.appendChild(el('p', 'hint', '这一天还没有打药记录。'));
+    if (S.moved.length) {
+      box.appendChild(el('h3', '', '➡ 延期'));
+      S.moved.forEach(function (m) { box.appendChild(el('div', '', m.plot + '：' + m.note)); });
+    }
+    box.appendChild(el('h3', '', '⚠ 该打还没打（浅红色格子）'));
+    if (!S.waiting.length) box.appendChild(el('p', 'hint', '没有。'));
+    else S.waiting.forEach(function (w) { var r = el('div', '', w.plot + '（' + w.name + '，上次 ' + w.last + '）'); r.style.color = '#b91c1c'; box.appendChild(r); });
+  }
+  function dayGo(n) { var p = $('dyDate').value.split('-'); $('dyDate').value = iso(addDays(new Date(+p[0], +p[1] - 1, +p[2]), n)); drawDay(); }
+  $('day').addEventListener('click', function () { $('dyDate').value = iso(new Date()); drawDay(); show('ovDay', true); });
+  $('dyDate').addEventListener('change', drawDay);
+  $('dyPrev').addEventListener('click', function () { dayGo(-1); });
+  $('dyNext').addEventListener('click', function () { dayGo(1); });
+  $('dyToday').addEventListener('click', function () { $('dyDate').value = iso(new Date()); drawDay(); });
+  $('dyClose').addEventListener('click', function () { show('ovDay', false); });
+  $('dyCopy').addEventListener('click', function () {
+    var d = $('dyDate').value; if (!d) return;
+    var txt = dayText(d, daySummary(d)), m = $('dyMsg');
+    function fallback() { var ta = el('textarea'); ta.value = txt; ta.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(ta); ta.select(); var ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); return ok; }
+    function done(ok) { m.style.color = ok ? '#15803d' : ''; m.textContent = ok ? '✔ 已复制，可以去 WhatsApp 贴上。' : '复制不到，请长按选字复制。'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { done(true); }, function () { done(fallback()); });
+    else done(fallback());
+  });
+
   // ================= monthly report =================
   function drawReport() {
     var m = $('rpMonth').value, box = $('rpBody'); box.innerHTML = ''; if (!m) return;
@@ -1143,7 +1222,7 @@
     };
     r.readAsText(f); e.target.value = '';
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') ['ovPick', 'ovRec', 'ovStk', 'ovRep', 'ovSync'].forEach(function (i) { show(i, false); }); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') ['ovPick', 'ovRec', 'ovStk', 'ovRep', 'ovSync', 'ovDay'].forEach(function (i) { show(i, false); }); });
 
   $('warn').style.display = canSave ? 'none' : 'block';
   render();
