@@ -398,6 +398,22 @@
     return st;
   }
   function uidOn(d, p) { return uid(p); }
+  // one-off data corrections the user asked for (each applies once, and only if the old value is still there)
+  var DATA_FIXES = [
+    { id: '2026-12-02-inveris-250', name: 'INVERIS G75', from: { cap: 500, unit: 'ml' }, to: { type: 'Bottle', cap: 250, unit: 'ml' } }
+  ];
+  function applyFixes() {
+    var done = readJson('csr_fixes', []), changed = false;
+    DATA_FIXES.forEach(function (f) {
+      if (done.indexOf(f.id) >= 0) return;
+      var c = chemOf(f.name);
+      if (!c) return;   // no data on this device yet: try again next time
+      if (+c.cap === f.from.cap && c.unit === f.from.unit) { c.type = f.to.type; c.cap = f.to.cap; c.unit = f.to.unit; changed = true; }
+      done.push(f.id);
+    });
+    writeJson('csr_fixes', done);
+    return changed;
+  }
   var posResult = importPos();
   if (posResult) {
     saveLocal();
@@ -1224,6 +1240,7 @@
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') ['ovPick', 'ovRec', 'ovStk', 'ovRep', 'ovSync', 'ovDay'].forEach(function (i) { show(i, false); }); });
 
+  if (applyFixes()) save();
   $('warn').style.display = canSave ? 'none' : 'block';
   render();
   drawSync(); if (SY.url) syncNow();
